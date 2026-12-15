@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>三维坐标变换实验台</title>
+<style>
+:root{color-scheme:dark;--bg:#101621;--panel:#182131;--border:#344256;--text:#eff4fb;--muted:#aebed3;--accent:#80e4d0;--rotation:#fdc47b;--point:#d1afff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 system-ui,sans-serif}
+main{max-width:1240px;margin:auto;padding:34px 24px 48px}
+header{margin-bottom:22px}
+h1,h2,p{margin:0}h1{font-size:clamp(26px,5vw,42px);letter-spacing:.025em}
+h2{font-size:17px}header p,.muted{color:var(--muted)}
+.formula{color:var(--accent);white-space:nowrap}
+.layout{display:grid;grid-template-columns:minmax(0,1.85fr) minmax(300px,1fr);gap:16px;align-items:start}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:16px;min-width:0}
+.scene{overflow:hidden}.bar,.preset,.legend{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.bar{padding:13px 15px}.bar h2{margin-right:auto}
+button,select{border:1px solid var(--border);background:#202d40;color:var(--text);padding:6px 10px;border-radius:8px;font:inherit;cursor:pointer}
+button:hover,select:hover{border-color:var(--accent)}
+button[aria-pressed=true]{color:#102523;background:var(--accent);border-color:var(--accent);font-weight:650}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+canvas{display:block;width:100%;height:clamp(310px,46vh,510px);background:#111a29;touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}.legend{padding:12px 15px;color:var(--muted);font-size:13px;gap:6px 16px}
+.legend span{white-space:nowrap}.a{color:#f2f6ff}.b{color:var(--accent)}.r{color:var(--rotation)}.p{color:var(--point)}
+.controls{padding:15px}.preset{margin-bottom:13px}
+fieldset{border:0;padding:0;margin:0 0 10px;min-width:0}
+fieldset+fieldset{padding-top:10px;border-top:1px solid var(--border)}
+legend{padding:0;font-weight:650;margin-bottom:5px}
+.axis{display:grid;grid-template-columns:2ch minmax(0,1fr) 5ch;gap:9px;align-items:center;margin:4px 0}
+input[type=range]{width:100%;accent-color:var(--accent);margin:0}
+output,.matrix td{font-variant-numeric:tabular-nums}.axis output{text-align:right}
+.angle{grid-template-columns:4ch minmax(0,1fr) 5ch}.axis-choice{display:flex;gap:10px;align-items:center}
+.learning{margin-top:16px;padding:15px}.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}.steps button{text-align:left;padding:9px 12px}.steps output{display:block;font-family:ui-monospace,monospace}
+.detail{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:18px;align-items:center;margin-top:12px}
+#explanation{min-height:3.1em}.matrix{border-collapse:collapse;border-inline:2px solid var(--muted);font-family:ui-monospace,monospace;margin:0 auto}
+.matrix caption{font:14px system-ui,sans-serif;margin-bottom:5px;color:var(--muted)}.matrix td{padding:2px 8px;text-align:right}.matrix td.rot{color:var(--rotation)}.matrix td.shift{color:var(--accent)}
+@media(max-width:800px){.layout{grid-template-columns:1fr}main{padding:20px 12px 35px}}
+@media(max-width:530px){.steps{grid-template-columns:1fr}.steps output{display:inline;margin-left:8px}.detail{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>三维坐标变换实验台</h1>
+  <p>同一个点 P，怎样从 B 坐标系读到 A 坐标系？ <span class="formula">p<sub>A</sub> = R p<sub>B</sub> + t</span></p>
+</header>
+<div class="layout">
+  <section class="card scene" aria-labelledby="scene-heading">
+    <div class="bar">
+      <h2 id="scene-heading">在 A 坐标系中观察</h2>
+      <button id="orbit" type="button" aria-pressed="true">立体</button>
+      <button id="top" type="button" aria-pressed="false">俯视 XY</button>
+      <button id="zoom-out" type="button" aria-label="缩小视图">−</button>
+      <button id="zoom-in" type="button" aria-label="放大视图">＋</button>
+    </div>
+    <canvas id="scene" aria-label="A、B 两个坐标系和点 P 的三维示意图。坐标数值见下方计算步骤。">此浏览器无法绘制三维示意图。</canvas>
+    <div class="legend">
+      <span class="a">实线 A 坐标轴</span><span class="b">虚线 B 坐标轴</span>
+      <span class="r">橙色 Rp<sub>B</sub></span><span class="p">紫色点 P</span>
+      <span>拖动画布旋转，滚轮缩放</span>
+    </div>
+  </section>
+  <section class="card controls" aria-label="变换参数">
+    <div class="preset" aria-label="例题">
+      <button type="button" data-example="translation">纯平移</button>
+      <button type="button" data-example="rotation">纯旋转</button>
+      <button type="button" data-example="combined">旋转＋平移</button>
+    </div>
+    <fieldset>
+      <legend>旋转 R</legend>
+      <label class="axis-choice">绕 A 的 <select id="rotation-axis"><option>X</option><option>Y</option><option selected>Z</option></select> 轴</label>
+      <label class="axis angle"><span>角度</span><input id="angle" type="range" min="-180" max="180" step="1" value="90"><output id="angle-value" for="angle"></output></label>
+    </fieldset>
+    <fieldset id="translation"><legend>平移 t · B 原点在 A 中的位置</legend></fieldset>
+    <fieldset id="point"><legend>局部坐标 p<sub>B</sub> · 点相对 B 原点的位置</legend></fieldset>
+  </section>
+</div>
+<section class="card learning" aria-labelledby="steps-heading">
+  <h2 id="steps-heading">跟着坐标算一遍</h2>
+  <div class="steps">
+    <button type="button" data-step="0" aria-pressed="false">1. 读取 p<sub>B</sub><output id="local-value"></output></button>
+    <button type="button" data-step="1" aria-pressed="false">2. 对齐轴方向 Rp<sub>B</sub><output id="rotated-value"></output></button>
+    <button type="button" data-step="2" aria-pressed="true">3. 加原点偏移 p<sub>A</sub><output id="world-value"></output></button>
+  </div>
+  <div class="detail">
+    <p id="explanation"></p>
+    <table class="matrix" id="matrix"><caption>齐次变换矩阵 T<sub>A←B</sub></caption><tbody></tbody></table>
+  </div>
+</section>
+</main>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+const canvas = byId('scene');
+const ctx = canvas.getContext('2d');
+const axes = ['X', 'Y', 'Z'];
+const origin = [0, 0, 0];
+const unit = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+const examples = {
+  translation: { angle: 0, translation: [3, 2, 0], point: [1, 2, 0] },
+  rotation: { angle: 90, translation: origin, point: [2, 1, 0] },
+  combined: { angle: 90, translation: [2, 1, 0], point: [1, 0, 0] }
+};
+const stepButtons = [...document.querySelectorAll('[data-step]')];
+const exampleButtons = [...document.querySelectorAll('[data-example]')];
+let step = 2;
+let view = 'orbit';
+let azimuth = -.70;
+let elevation = .68;
+let zoom = 1;
+let drag = null;
+let state;
+
+for (const group of ['translation', 'point']) {
+  for (const axis of axes) {
+    const id = group + axis;
+    byId(group).insertAdjacentHTML('beforeend',
+      `<label class="axis"><span>${axis}</span><input id="${id}" type="range" min="-3" max="3" step=".25" value="0"><output id="${id}-value" for="${id}"></output></label>`);
+  }
+}
+
+function rotationMatrix(axis, angle) {
+  const radians = angle * Math.PI / 180;
+  const c = Math.cos(radians);
+  const s = Math.sin(radians);
+  switch (axis) {
+    case 'X': return [[1, 0, 0], [0, c, -s], [0, s, c]];
+    case 'Y': return [[c, 0, s], [0, 1, 0], [-s, 0, c]];
+    default: return [[c, -s, 0], [s, c, 0], [0, 0, 1]];
+  }
+}
+
+const multiply = (matrix, vector) => matrix.map(row => row.reduce((sum, value, i) => sum + value * vector[i], 0));
+const add = (a, b) => a.map((value, i) => value + b[i]);
+const scale = (vector, factor) => vector.map(value => value * factor);
+const number = value => String(Number(value.toFixed(2)));
+const tuple = vector => '(' + vector.map(number).join(', ') + ')';
+
+function update() {
+  const translation = axes.map(axis => Number(byId('translation' + axis).value));
+  const point = axes.map(axis => Number(byId('point' + axis).value));
+  const angle = Number(byId('angle').value);
+  const axis = byId('rotation-axis').value;
+  const matrix = rotationMatrix(axis, angle);
+  const rotated = multiply(matrix, point);
+  const world = add(rotated, translation);
+  state = { translation, rotated, world, matrix };
+
+  byId('angle-value').textContent = angle + '°';
+  axes.forEach((component, i) => {
+    byId('translation' + component + '-value').textContent = number(translation[i]);
+    byId('point' + component + '-value').textContent = number(point[i]);
+  });
+  byId('local-value').textContent = tuple(point);
+  byId('rotated-value').textContent = tuple(rotated);
+  byId('world-value').textContent = tuple(world);
+  const explanations = [
+    `沿 B 的 X、Y、Z 轴读取 ${tuple(point)}。紫色点是 P，紫色线段从 B 的原点指向它。`,
+    `橙色箭头把 B 原点到 P 的向量平移到 A 的原点，方便按 A 的轴读取分量。两条线方向相同、长度相等，因此 Rpᵦ = ${tuple(rotated)}。`,
+    `从 A 原点先走橙色向量，再沿绿色虚线加上 B 的原点偏移，就到达 P。` +
+      ` ${tuple(rotated)} + ${tuple(translation)} = ${tuple(world)}。`
+  ];
+  byId('explanation').textContent = explanations[step];
+  const rows = matrix.map((row, i) => [...row, translation[i]]);
+  rows.push([0, 0, 0, 1]);
+  byId('matrix').tBodies[0].innerHTML = rows.map((row, i) =>
+    '<tr>' + row.map((value, j) => `<td class="${i === 3 ? '' : j === 3 ? 'shift' : 'rot'}">${number(value)}</td>`).join('') + '</tr>'
+  ).join('');
+  stepButtons.forEach(button => button.setAttribute('aria-pressed', Number(button.dataset.step) === step));
+  exampleButtons.forEach(button => {
+    const example = examples[button.dataset.example];
+    const matches = (angle === 0 || axis === 'Z') && angle === example.angle &&
+      axes.every((_, i) => translation[i] === example.translation[i] && point[i] === example.point[i]);
+    button.setAttribute('aria-pressed', matches);
+  });
+  draw();
+}
+
+function draw() {
+  if (!ctx || !state) return;
+  const { translation, rotated, world, matrix } = state;
+  const { width, height } = canvas.getBoundingClientRect();
+  if (!width || !height) return;
+  const pixelRatio = window.devicePixelRatio || 1;
+  canvas.width = Math.round(width * pixelRatio);
+  canvas.height = Math.round(height * pixelRatio);
+  ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+  const radius = Math.max(3.5, ...[translation, rotated, world].map(vector => Math.hypot(...vector) + .5));
+  const pixelsPerUnit = Math.min(width, height) * .43 / radius * zoom;
+  const angle = view === 'top' ? 0 : azimuth;
+  const tilt = view === 'top' ? Math.PI / 2 : elevation;
+  const ca = Math.cos(angle), sa = Math.sin(angle), ct = Math.cos(tilt), st = Math.sin(tilt);
+  function project([x, y, z]) {
+    return [width / 2 + pixelsPerUnit * (ca * x - sa * y),
+      height / 2 - pixelsPerUnit * (st * (sa * x + ca * y) + ct * z)];
+  }
+  function line(start, end, color, thickness = 1, dash = []) {
+    ctx.beginPath();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = thickness;
+    ctx.setLineDash(dash);
+    ctx.moveTo(...project(start));
+    ctx.lineTo(...project(end));
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  function dot(vector, color, radius) {
+    ctx.beginPath();
+    ctx.fillStyle = color;
+    ctx.arc(...project(vector), radius, 0, 2 * Math.PI);
+    ctx.fill();
+  }
+  function label(vector, text, color, dx = 7, dy = -7) {
+    const [x, y] = project(vector);
+    ctx.font = '600 13px system-ui';
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#111a29';
+    ctx.strokeText(text, x + dx, y + dy);
+    ctx.fillStyle = color;
+    ctx.fillText(text, x + dx, y + dy);
+  }
+  function arrow(start, end, color, dash = []) {
+    const [x, y] = project(end);
+    const [sx, sy] = project(start);
+    if (Math.hypot(x - sx, y - sy) < 4) return false;
+    const direction = Math.atan2(y - sy, x - sx);
+    line(start, end, color, 2, dash);
+    ctx.beginPath();
+    ctx.fillStyle = color;
+    ctx.moveTo(x, y);
+    ctx.lineTo(x - 9 * Math.cos(direction - .42), y - 9 * Math.sin(direction - .42));
+    ctx.lineTo(x - 9 * Math.cos(direction + .42), y - 9 * Math.sin(direction + .42));
+    ctx.fill();
+    return true;
+  }
+
+  const grid = Math.ceil(radius);
+  for (let i = -grid; i <= grid; i++) {
+    const color = i === 0 ? '#41516a' : '#28364a';
+    line([i, -grid, 0], [i, grid, 0], color);
+    line([-grid, i, 0], [grid, i, 0], color);
+  }
+  const colors = ['#f2f6ff', '#80e4d0'];
+  const origins = [origin, translation];
+  origins.forEach((base, frame) => {
+    unit.forEach((basis, i) => {
+      const direction = frame === 0 ? basis : multiply(matrix, basis);
+      const end = add(base, scale(direction, frame === 0 ? 2.05 : 1.52));
+      if (arrow(base, end, colors[frame], frame === 0 ? [] : [5, 4])) {
+        label(end, axes[i] + (frame === 0 ? 'ₐ' : 'ᵦ'), colors[frame]);
+      }
+    });
+  });
+  dot(origin, colors[0], 3);
+  dot(translation, colors[1], 3);
+  label(origin, 'Oₐ', colors[0], -21, 15);
+  label(translation, 'Oᵦ', colors[1], 7, 15);
+  arrow(translation, world, '#d1afff', [3, 4]);
+  if (step > 0 && arrow(origin, rotated, '#fdc47b')) {
+    label(rotated, 'Rpᵦ', '#fdc47b', -27, -10);
+  }
+  if (step === 2 && arrow(rotated, world, '#80e4d0', [7, 4])) {
+    label(scale(add(rotated, world), .5), 't', '#80e4d0');
+  }
+  dot(world, '#d1afff', 5);
+  label(world, 'P', '#d1afff', 9, -10);
+}
+
+function setView(next) {
+  view = next;
+  byId('orbit').setAttribute('aria-pressed', view === 'orbit');
+  byId('top').setAttribute('aria-pressed', view === 'top');
+  draw();
+}
+
+function changeZoom(factor) {
+  zoom = Math.max(.45, Math.min(3, zoom * factor));
+  draw();
+}
+
+for (const button of exampleButtons) {
+  button.addEventListener('click', () => loadExample(button.dataset.example));
+}
+function loadExample(key) {
+  const example = examples[key];
+  byId('rotation-axis').value = 'Z';
+  byId('angle').value = example.angle;
+  axes.forEach((axis, i) => {
+    byId('translation' + axis).value = example.translation[i];
+    byId('point' + axis).value = example.point[i];
+  });
+  step = { translation: 2, rotation: 1, combined: 2 }[key];
+  update();
+}
+document.querySelector('.controls').addEventListener('input', update);
+stepButtons.forEach(button => button.addEventListener('click', () => {
+  step = Number(button.dataset.step);
+  update();
+}));
+byId('orbit').addEventListener('click', () => {
+  azimuth = -.70;
+  elevation = .68;
+  zoom = 1;
+  setView('orbit');
+});
+byId('top').addEventListener('click', () => { zoom = 1; setView('top'); });
+byId('zoom-out').addEventListener('click', () => changeZoom(1 / 1.2));
+byId('zoom-in').addEventListener('click', () => changeZoom(1.2));
+canvas.addEventListener('pointerdown', event => {
+  if (!event.isPrimary || event.button !== 0) return;
+  drag = [event.clientX, event.clientY];
+  canvas.setPointerCapture(event.pointerId);
+});
+canvas.addEventListener('pointermove', event => {
+  if (!drag || !event.isPrimary) return;
+  const dx = event.clientX - drag[0];
+  const dy = event.clientY - drag[1];
+  if (!dx && !dy) return;
+  azimuth += dx * .009;
+  elevation = Math.max(-1.45, Math.min(1.45, elevation + dy * .009));
+  drag = [event.clientX, event.clientY];
+  setView('orbit');
+});
+canvas.addEventListener('lostpointercapture', () => { drag = null; });
+canvas.addEventListener('wheel', event => {
+  event.preventDefault();
+  changeZoom(Math.exp(-event.deltaY * (event.deltaMode === 1 ? .025 : .001)));
+}, { passive: false });
+new ResizeObserver(draw).observe(canvas);
+loadExample('combined');
+</script>
+</body>
+</html>
