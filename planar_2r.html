@@ -1,0 +1,556 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>平面二连杆机械臂 · 正运动学</title>
+<style>
+:root{color-scheme:light;--ink:#172b42;--muted:#4f6378;--edge:#d8e1eb;--blue:#235ea7;--x:#b62432;--y:#08774d;--z:#225ec5;--tcp:#7139a5}
+*{box-sizing:border-box}body{margin:0;background:#eef3f8;color:var(--ink);font:15px/1.55 system-ui,sans-serif}main{max-width:1280px;margin:auto;padding:30px 20px 42px}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(25px,4vw,40px)}h2{font-size:19px}h3{font-size:16px}header p,.muted{color:var(--muted)}header{margin-bottom:19px}
+.layout{display:grid;grid-template-columns:minmax(0,1.85fr) minmax(280px,1fr);gap:14px;align-items:start}.side{display:grid;gap:14px}
+.card{min-width:0;background:white;border:1px solid var(--edge);border-radius:15px;overflow:hidden}.pad{padding:15px}.bar,.legend,.buttons{display:flex;align-items:center;gap:8px 13px;flex-wrap:wrap}.bar{justify-content:space-between}
+.legend{font-size:13px;padding:0 15px 13px;color:var(--muted)}.x{color:var(--x)}.y{color:var(--y)}.z{color:var(--z)}.tcp{color:var(--tcp)}
+canvas{display:block;width:100%}#top{height:clamp(360px,51vh,525px);background:#f9fbfd}#top[data-view="3d"]{cursor:grab;touch-action:none}#top[data-view="3d"]:active{cursor:grabbing}#side{height:130px;margin:5px 0}
+.controls label{display:grid;grid-template-columns:1fr auto;align-items:center;margin:10px 0}.controls label input{grid-column:1/-1;width:100%;margin:6px 0;accent-color:var(--blue)}
+button{font:inherit;font-size:13px;color:var(--ink);background:#f4f7fb;border:1px solid var(--edge);border-radius:7px;padding:6px 9px;cursor:pointer}
+button:hover,button[aria-pressed=true]{border-color:var(--blue);color:#154982;background:#e7f1ff}button:focus-visible,input:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+.results{margin-top:14px}.position{color:var(--tcp);font-size:clamp(17px,3vw,23px);font-weight:700}.math{font-family:ui-monospace,monospace;font-variant-numeric:tabular-nums}.matrices{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin:12px 0}
+.transform{background:#f5f8fc;border:1px solid var(--edge);border-radius:9px;padding:9px 4px 12px;text-align:center}.transform:last-child{background:#f6effc;border-color:#d8c2eb}
+table{margin:7px auto 0;border-collapse:collapse;border-inline:2px solid #7890a8}td{text-align:right;padding:2px clamp(3px,.55vw,8px);font-size:13px}td.position-column{color:var(--tcp);font-weight:700}
+.equation{margin:6px 0;overflow-wrap:anywhere}.formula-note{margin-top:8px}
+@media(max-width:850px){.layout{grid-template-columns:1fr}.side{grid-template-columns:1fr 1fr}.matrices{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:510px){main{padding:19px 10px 28px}.side{grid-template-columns:1fr}#top{height:360px}.pad{padding:12px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>平面二连杆机械臂</h1>
+<p>拖动两个关节，看机械臂怎样在 XY 平面内运动，再用齐次变换算出 TCP 的位置。</p>
+</header>
+<div class="layout">
+  <section class="card" aria-labelledby="top-heading">
+    <div class="bar pad">
+      <h2 id="top-heading">机械臂三维视图</h2>
+      <div class="buttons" aria-label="视角">
+        <button id="view-3d" type="button" aria-pressed="true">三维</button>
+        <button id="view-top" type="button" aria-pressed="false">俯视 XY</button>
+        <button id="frames" type="button" aria-pressed="true">显示局部坐标轴</button>
+      </div>
+    </div>
+    <canvas id="top" data-view="3d" aria-label="可拖动的机械臂三维示意图，关节和末端的数值位于计算区"></canvas>
+    <div class="legend"><span class="x">X 轴</span><span class="y">Y 轴</span><span id="z-legend" class="z">Z₀、Z₁：电机转轴</span><span id="view-hint">拖动画布旋转，滚轮缩放，双击复位</span></div>
+  </section>
+  <div class="side">
+    <section class="card pad" aria-labelledby="side-heading">
+      <h2 id="side-heading">为什么都绕 Z 轴？</h2>
+      <canvas id="side" aria-label="侧视结构示意，两个电机的转轴都竖直向上"></canvas>
+      <p class="muted">侧视结构示意。两个电机的轴都垂直于 XY 平面。Joint2 的轴随 Link1 移动，方向仍然朝上。</p>
+    </section>
+    <section class="card pad controls" aria-labelledby="controls-heading">
+      <h2 id="controls-heading">关节角与连杆长度</h2>
+      <label>Joint1 · 相对 Base <output id="q1-value" for="q1"></output><input id="q1" type="range" min="-180" max="180" step="1" value="30"></label>
+      <label>Joint2 · 相对 Link1 <output id="q2-value" for="q2"></output><input id="q2" type="range" min="-180" max="180" step="1" value="-60"></label>
+      <label>Link1 长度 <output id="l1-value" for="l1"></output><input id="l1" type="range" min=".25" max="2" step=".05" value="1"></label>
+      <label>Link2 长度 <output id="l2-value" for="l2"></output><input id="l2" type="range" min=".25" max="2" step=".05" value="1"></label>
+      <div class="buttons">
+        <button type="button" data-example="0,0">关节归零</button>
+        <button type="button" data-example="90,0">只转 Joint1</button>
+        <button type="button" data-example="0,90">只转 Joint2</button>
+        <button type="button" data-example="90,-90">博文例题</button>
+      </div>
+    </section>
+  </div>
+</div>
+<section class="card pad results" aria-labelledby="result-heading">
+  <div class="bar"><h2 id="result-heading">用齐次变换求 TCP 位姿</h2><output id="position" class="position"></output></div>
+  <p class="muted">坐标系编号沿用博文。0 = Base，1 = Link1，2 = Link2，3 = TCP。T<sub>i←j</sub> 把 j 中的坐标换算到 i 中。</p>
+  <div class="matrices math">
+    <div class="transform"><h3>T<sub>0←1</sub></h3><p>Joint1 旋转</p><table aria-label="Base 到 Link1 的位姿"><tbody id="m01"></tbody></table></div>
+    <div class="transform"><h3>T<sub>1←2</sub></h3><p>沿 X₁ 偏移 L₁，加上 Joint2 旋转</p><table aria-label="Link1 到 Link2 的位姿"><tbody id="m12"></tbody></table></div>
+    <div class="transform"><h3>T<sub>2←3</sub></h3><p>沿 X₂ 偏移 L₂</p><table aria-label="Link2 到 TCP 的位姿"><tbody id="m23"></tbody></table></div>
+    <div class="transform"><h3>T<sub>0←3</sub></h3><p>三个矩阵按顺序相乘</p><table aria-label="Base 到 TCP 的位姿"><tbody id="m03"></tbody></table></div>
+  </div>
+  <p class="equation math">p₀ = T₀←₁ · T₁←₂ · T₂←₃ · [0, 0, 0, 1]ᵀ</p>
+  <p id="numeric" class="equation math"></p>
+  <p id="displacements" class="equation math"></p>
+  <p class="formula-note muted">TCP 在自身坐标系中的位置是原点，所以乘以 [0, 0, 0, 1]ᵀ 后，直接取合成矩阵最后一列的前三个数。Joint2 的角度是相对 Link1 量的，TCP 相对 Base 的朝向是 θ₁ + θ₂。</p>
+</section>
+</main>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+const colors = { x:'#b62432', y:'#08774d', z:'#225ec5', tcp:'#7139a5', ink:'#172b42', first:'#b66028', second:'#42728f' };
+const controls = ['q1', 'q2', 'l1', 'l2'];
+const presets = [...document.querySelectorAll('[data-example]')];
+const origin = [0, 0];
+let showFrames = true;
+let view = '3d';
+const initialCamera = { azimuth: -.42, elevation: .62, zoom: 1 };
+const camera = { ...initialCamera };
+let drag = null;
+let state;
+const num = value => String(Number(value.toFixed(3)));
+const rad = degrees => degrees * Math.PI / 180;
+
+function transform(angle, x) {
+  const c = Math.cos(rad(angle));
+  const s = Math.sin(rad(angle));
+  return [[c, -s, 0, x], [s, c, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]];
+}
+
+function multiply(a, b) {
+  return a.map(row => b[0].map((_, col) => row.reduce((total, value, i) => total + value * b[i][col], 0)));
+}
+
+function renderMatrix(id, matrix) {
+  byId(id).innerHTML = matrix.map((row, i) => '<tr>' + row.map((value, j) =>
+    `<td class="${j === 3 && i < 3 ? 'position-column' : ''}">${num(value)}</td>`).join('') + '</tr>').join('');
+}
+
+function update() {
+  const [q1, q2, l1, l2] = controls.map(id => Number(byId(id).value));
+  const m01 = transform(q1, 0);
+  const m12 = transform(q2, l1);
+  const m23 = transform(0, l2);
+  const m02 = multiply(m01, m12);
+  const m03 = multiply(m02, m23);
+  const [x, y, z] = m03.map(row => row[3]);
+  state = { q1, q2, l1, l2, elbow: [m02[0][3], m02[1][3]], tcp: [x, y] };
+
+  controls.forEach((id, i) => {
+    byId(id + '-value').textContent = num(state[id]) + (i < 2 ? '°' : ' m');
+  });
+  presets.forEach(button => {
+    const [first, second] = button.dataset.example.split(',').map(Number);
+    const active = first === q1 && second === q2 && (button.dataset.example !== '90,-90' || l1 === 1 && l2 === 1);
+    button.setAttribute('aria-pressed', active);
+  });
+  for (const [id, matrix] of Object.entries({m01, m12, m23, m03})) renderMatrix(id, matrix);
+  byId('position').textContent = `TCP = (${num(x)}, ${num(y)}, ${num(z)}) m · ${q1 + q2}°`;
+  const [ex, ey] = state.elbow;
+  byId('displacements').textContent =
+    `XY 位移 = Link1 (${num(ex)}, ${num(ey)}) + Link2 (${num(x - ex)}, ${num(y - ey)}) = (${num(x)}, ${num(y)}) m`;
+  byId('numeric').textContent = `[x, y, z, 1]ᵀ = [${num(x)}, ${num(y)}, ${num(z)}, 1]ᵀ`;
+  drawArm();
+  drawSide();
+}
+
+function setup(id) {
+  const canvas = byId(id);
+  const { width, height } = canvas.getBoundingClientRect();
+  const ratio = window.devicePixelRatio || 1;
+  canvas.width = Math.round(width * ratio);
+  canvas.height = Math.round(height * ratio);
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  return { ctx, width, height };
+}
+
+function line(ctx, a, b, color, width = 1, dash = []) {
+  ctx.beginPath();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.lineCap = 'round';
+  ctx.setLineDash(dash);
+  ctx.moveTo(...a);
+  ctx.lineTo(...b);
+  ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+function arrow(ctx, a, b, color) {
+  line(ctx, a, b, color, 2);
+  const angle = Math.atan2(b[1] - a[1], b[0] - a[0]);
+  ctx.beginPath();
+  ctx.fillStyle = color;
+  ctx.moveTo(...b);
+  for (const offset of [-.5, .5]) {
+    ctx.lineTo(b[0] - 9 * Math.cos(angle + offset), b[1] - 9 * Math.sin(angle + offset));
+  }
+  ctx.closePath();
+  ctx.fill();
+}
+
+function circle(ctx, [x, y], radius, color) {
+  ctx.beginPath();
+  ctx.fillStyle = color;
+  ctx.arc(x, y, radius, 0, 2 * Math.PI);
+  ctx.fill();
+}
+
+function label(ctx, [x, y], text, color = colors.ink, align = 'center') {
+  ctx.font = '600 12px system-ui';
+  ctx.textAlign = align;
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = '#fff';
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = color;
+  ctx.fillText(text, x, y);
+}
+
+function frameTag(ctx, anchor, text, color, side, width, height) {
+  ctx.font = '600 12px system-ui';
+  const tagWidth = ctx.measureText(text).width + 14;
+  const preferredX = side < 0 ? anchor[0] - tagWidth - 19 : anchor[0] + 19;
+  const x = Math.max(5, Math.min(width - tagWidth - 5, preferredX));
+  const y = Math.max(6, Math.min(height - 33, anchor[1] + (side < 0 ? 18 : -42)));
+  const edge = [side < 0 ? x + tagWidth : x, y + 11];
+  line(ctx, anchor, edge, color, 1.2);
+  circle(ctx, anchor, 2.6, color);
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(x, y, tagWidth, 22);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x, y, tagWidth, 22);
+  label(ctx, [x + tagWidth / 2, y + 15], text, color);
+}
+
+function drawArm() {
+  if (!state) return;
+  if (view === 'top') drawTop();
+  else draw3D();
+}
+
+function draw3D() {
+  const { ctx, width, height } = setup('top');
+  const { q1, q2, l1, l2, elbow, tcp } = state;
+  const radius = Math.max(2.5, l1 + l2 + .48);
+  const scale = Math.min(width, height) * .44 / radius * camera.zoom;
+  const ca = Math.cos(camera.azimuth), sa = Math.sin(camera.azimuth);
+  const ce = Math.cos(camera.elevation), se = Math.sin(camera.elevation);
+  function project([x, y, z = 0]) {
+    return [width / 2 + scale * (ca * x - sa * y),
+      height * .55 - scale * (se * (sa * x + ca * y) + ce * z)];
+  }
+  function axis(start, end, text, color, dx = 6, dy = -5) {
+    const a = project(start), b = project(end);
+    if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 5) return;
+    arrow(ctx, a, b, color);
+    label(ctx, [b[0] + dx, b[1] + dy], text, color, 'left');
+  }
+  const faces = [];
+  const palette = {
+    base: [40, 54, 72],
+    steel: [122, 145, 161],
+    cap: [177, 195, 201],
+    blue: [52, 100, 139],
+    copper: [173, 104, 57],
+    inset: [32, 45, 60],
+    bolt: [181, 197, 203]
+  };
+  const light = [-.40, -.45, .80];
+  const depth = ([x, y, z]) => -ce * (sa * x + ca * y) + se * z;
+  const worldPoint = (center, angle, [x, y], z) =>
+    [center[0] + x * Math.cos(angle) - y * Math.sin(angle),
+      center[1] + x * Math.sin(angle) + y * Math.cos(angle), z];
+
+  function surface(vertices, rgb) {
+    const u = vertices[1].map((value, i) => value - vertices[0][i]);
+    const v = vertices[2].map((value, i) => value - vertices[0][i]);
+    const normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    if (depth(normal) <= 1e-10) return;
+    const brightness = Math.max(0, normal.reduce((sum, n, i) => sum + n * light[i], 0) / Math.hypot(...normal));
+    const tint = rgb.map(value => Math.round(value * (.57 + .52 * brightness)));
+    faces.push({
+      points: vertices.map(project),
+      depth: vertices.reduce((sum, vertex) => sum + depth(vertex), 0) / vertices.length,
+      color: `rgb(${tint.join(',')})`
+    });
+  }
+
+  function stack(center, heading, rings, colors) {
+    const vertices = rings.map(({ outline, z }) => outline.map(point => worldPoint(center, heading, point, z)));
+    for (let r = 0; r < vertices.length - 1; r++) {
+      const lower = vertices[r];
+      const upper = vertices[r + 1];
+      for (let i = 0; i < lower.length; i++) {
+        const j = (i + 1) % lower.length;
+        surface([lower[i], lower[j], upper[j], upper[i]], colors[r]);
+      }
+    }
+    surface(vertices[vertices.length - 1], colors[colors.length - 1]);
+  }
+
+  function cylinder(center, heading, profile, sides = 32) {
+    const rings = profile.map(([z, radius]) => ({
+      z,
+      outline: Array.from({length: sides}, (_, i) => {
+        const angle = i / sides * 2 * Math.PI;
+        return [radius * Math.cos(angle), radius * Math.sin(angle)];
+      })
+    }));
+    stack(center, heading, rings, profile.map(([, , color]) => color));
+  }
+
+  function fasteners(center, heading, radius, z, count) {
+    for (let i = 0; i < count; i++) {
+      const a = heading + 2 * Math.PI * (i + .5) / count;
+      const bolt = [center[0] + radius * Math.cos(a), center[1] + radius * Math.sin(a)];
+      const head = Math.min(.028, radius * .18);
+      cylinder(bolt, a, [[z, head, palette.inset], [z + .015, head, palette.bolt]], 6);
+      cylinder(bolt, a, [[z + .015, head * .42, palette.inset], [z + .017, head * .42, palette.inset]], 6);
+    }
+  }
+
+  function plate(center, heading, length, width, bottom, top, color) {
+    const outline = (inset, halfWidth) => {
+      const start = inset, end = length - inset;
+      const cut = Math.min(.10, (end - start) * .23, halfWidth * .58);
+      return [[start + cut, -halfWidth], [end - cut, -halfWidth], [end, -halfWidth + cut],
+        [end, halfWidth - cut], [end - cut, halfWidth], [start + cut, halfWidth],
+        [start, halfWidth - cut], [start, -halfWidth + cut]];
+    };
+    const bevel = Math.min(.026, width * .18, length * .05);
+    stack(center, heading, [
+      {outline: outline(bevel, width - bevel), z: bottom},
+      {outline: outline(0, width), z: bottom + bevel},
+      {outline: outline(0, width), z: top - bevel},
+      {outline: outline(bevel, width - bevel), z: top}
+    ], [palette.steel, color, palette.steel, color]);
+  }
+
+  function beam(center, heading, length, width, color) {
+    plate(center, heading, length, width, -.10, .105, color);
+    if (length > .52) {
+      const start = worldPoint(center, heading, [.21, 0], 0);
+      plate(start, heading, length - .42, width * .56, .105, .14, palette.inset);
+      for (const x of [.28, length - .28]) {
+        cylinder(worldPoint(center, heading, [x, 0], 0), heading,
+          [[.14, .024, palette.inset], [.15, .024, palette.bolt]], 6);
+      }
+    }
+  }
+
+  function coordinateFrame(start, angle, suffix, size) {
+    const heading = rad(angle);
+    for (const [letter, direction, color] of [['X', heading, colors.x], ['Y', heading + Math.PI / 2, colors.y]]) {
+      const end = [start[0] + size * Math.cos(direction), start[1] + size * Math.sin(direction), .31];
+      axis([...start, .31], end, letter + suffix, color);
+    }
+  }
+
+  function jointAxis(position, zLabel) {
+    const [x, y] = position;
+    axis([x, y, .27], [x, y, 1.16], zLabel, colors.z);
+  }
+
+  const gridSize = Math.ceil(radius * 2) / 2;
+  const floor = ([x, y]) => project([x, y, -.52]);
+  const corners = [[-gridSize, -gridSize], [gridSize, -gridSize],
+    [gridSize, gridSize], [-gridSize, gridSize]].map(floor);
+  ctx.beginPath();
+  ctx.moveTo(...corners[0]);
+  corners.slice(1).forEach(point => ctx.lineTo(...point));
+  ctx.closePath();
+  ctx.fillStyle = '#edf4fa';
+  ctx.fill();
+  for (let i = -gridSize; i <= gridSize; i += .5) {
+    line(ctx, floor([i, -gridSize]), floor([i, gridSize]), '#d6e3ef');
+    line(ctx, floor([-gridSize, i]), floor([gridSize, i]), '#d6e3ef');
+  }
+  axis(origin, [gridSize, 0], 'X₀', colors.x);
+  axis(origin, [0, gridSize], 'Y₀', colors.y);
+  label(ctx, floor([-gridSize, gridSize]), 'XY 参考网格', '#4f6378', 'left');
+  const first = rad(q1);
+  const second = rad(q1 + q2);
+  cylinder(origin, 0, [
+    [-.50, .28, palette.base], [-.47, .32, palette.base],
+    [-.38, .32, palette.steel], [-.34, .29, palette.steel]
+  ]);
+  fasteners(origin, 0, .25, -.34, 6);
+  cylinder(origin, 0, [
+    [-.34, .18, palette.base], [-.30, .19, palette.inset],
+    [-.14, .19, palette.steel], [-.10, .17, palette.steel]
+  ], 24);
+  beam(origin, first, l1, .138, palette.copper);
+  beam(elbow, second, l2, .115, palette.blue);
+  for (const [center, heading, size, color] of [
+    [origin, first, .187, palette.copper], [elbow, second, .150, palette.blue]
+  ]) {
+    cylinder(center, heading, [
+      [-.11, size * .95, palette.inset], [-.07, size, color],
+      [.105, size, color], [.135, size * .92, palette.steel],
+      [.17, size * .92, palette.steel], [.20, size * .80, palette.cap]
+    ]);
+    fasteners(center, heading, size * .63, .20, 6);
+    cylinder(center, heading, [
+      [.20, size * .41, palette.inset], [.23, size * .41, palette.steel],
+      [.255, size * .31, palette.cap]
+    ]);
+  }
+  cylinder(tcp, second, [[-.14, .105, palette.inset], [-.105, .145, palette.steel],
+    [.115, .145, palette.base], [.15, .115, palette.cap]]);
+  cylinder(tcp, second, [[.15, .058, palette.inset], [.175, .058, [138, 82, 177]]], 18);
+
+  faces.sort((a, b) => a.depth - b.depth);
+  for (const face of faces) {
+    ctx.beginPath();
+    ctx.moveTo(...face.points[0]);
+    face.points.slice(1).forEach(point => ctx.lineTo(...point));
+    ctx.closePath();
+    ctx.fillStyle = face.color;
+    ctx.strokeStyle = face.color;
+    ctx.lineWidth = .65;
+    ctx.fill();
+    ctx.stroke();
+  }
+  if (showFrames) {
+    coordinateFrame(origin, q1, '₁', .69);
+    coordinateFrame(elbow, q1 + q2, '₂', .64);
+    coordinateFrame(tcp, q1 + q2, '₃', .50);
+  }
+  jointAxis(origin, 'Z₀');
+  jointAxis(elbow, 'Z₁');
+  frameTag(ctx, project([...origin, .255]), 'Joint1 · Link1 坐标系', '#84431a', -1, width, height);
+  frameTag(ctx, project([...elbow, .255]), 'Joint2 · Link2 坐标系', '#315970', 1, width, height);
+  const tip = project([...tcp, .175]);
+  label(ctx, [tip[0] + 11, tip[1] - 7], 'TCP', colors.tcp, 'left');
+  label(ctx, [13, height - 12], `Link1 朝向 ${q1}°   ·   Link2 / TCP 朝向 ${q1 + q2}°`, colors.ink, 'left');
+}
+
+function setView(next) {
+  view = next;
+  const is3D = view === '3d';
+  byId('top').dataset.view = view;
+  byId('top-heading').textContent = is3D ? '机械臂三维视图' : '俯视 · XY 平面';
+  byId('view-3d').setAttribute('aria-pressed', is3D);
+  byId('view-top').setAttribute('aria-pressed', !is3D);
+  byId('z-legend').textContent = is3D ? 'Z₀、Z₁：电机转轴' : '⊙ Z 轴朝向屏幕外';
+  byId('view-hint').textContent = is3D ? '拖动画布旋转，滚轮缩放，双击复位' : '紫色虚线表示 TCP 的坐标投影';
+  drawArm();
+}
+
+function drawTop() {
+  if (!state) return;
+  const { ctx, width, height } = setup('top');
+  const { q1, q2, l1, l2, elbow, tcp } = state;
+  const cx = width / 2;
+  const cy = height / 2;
+  const scale = (Math.min(width, height) / 2 - 43) / Math.max(2.15, l1 + l2);
+  const project = ([x, y]) => [cx + x * scale, cy - y * scale];
+  const grid = scale >= 28 ? .5 : 1;
+  for (let x = cx % (scale * grid); x <= width; x += scale * grid) line(ctx, [x, 0], [x, height], '#e5edf5');
+  for (let y = cy % (scale * grid); y <= height; y += scale * grid) line(ctx, [0, y], [width, y], '#e5edf5');
+  arrow(ctx, [13, cy], [width - 16, cy], '#75899f');
+  arrow(ctx, [cx, height - 13], [cx, 16], '#75899f');
+  label(ctx, [width - 17, cy - 8], 'X₀', colors.x);
+  label(ctx, [cx + 15, 20], 'Y₀', colors.y);
+  const base = project(origin);
+  const joint = project(elbow);
+  const tip = project(tcp);
+  const [px, py] = tip;
+  line(ctx, tip, [px, cy], colors.tcp, 1.5, [4, 5]);
+  line(ctx, tip, [cx, py], colors.tcp, 1.5, [4, 5]);
+  line(ctx, base, joint, colors.first, 13);
+  line(ctx, joint, tip, colors.second, 13);
+
+  if (showFrames) {
+    const frames = [[base, q1, '₁', 46], [joint, q1 + q2, '₂', 43], [tip, q1 + q2, '₃', 36]];
+    for (const [start, angle, suffix, length] of frames) {
+      const heading = rad(angle);
+      for (const [axis, direction] of [['x', heading], ['y', heading + Math.PI / 2]]) {
+        const dx = Math.cos(direction);
+        const dy = -Math.sin(direction);
+        const end = [start[0] + dx * length, start[1] + dy * length];
+        arrow(ctx, start, end, colors[axis]);
+        label(ctx, [end[0] + dx * 11, end[1] + dy * 11 + 4], axis.toUpperCase() + suffix, colors[axis]);
+      }
+    }
+  }
+
+  function armLabel(a, b, text, color) {
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    const length = Math.hypot(dx, dy);
+    label(ctx, [(a[0] + b[0]) / 2 + 16 * dy / length, (a[1] + b[1]) / 2 - 16 * dx / length + 4], text, color);
+  }
+  if (l1 * scale > 36) armLabel(base, joint, 'Link1', '#84431a');
+  if (l2 * scale > 36) armLabel(joint, tip, 'Link2', '#315970');
+
+  circle(ctx, base, 9, colors.ink);
+  circle(ctx, joint, 7, colors.ink);
+  circle(ctx, tip, 8, colors.tcp);
+  for (const point of [base, joint]) {
+    circle(ctx, point, 4, '#fff');
+    circle(ctx, point, 2, colors.z);
+  }
+  const tipNearBase = Math.hypot(px - cx, py - cy) < 30;
+  frameTag(ctx, base, 'Joint1 · Link1 坐标系', '#84431a', -1, width, height);
+  frameTag(ctx, joint, 'Joint2 · Link2 坐标系', '#315970', 1, width, height);
+  label(ctx, [px, py + (tipNearBase ? -20 : 24)], 'TCP', colors.tcp);
+  label(ctx, [13, height - 12], `Link1 朝向 ${q1}°   ·   Link2 / TCP 朝向 ${q1 + q2}°`, colors.ink, 'left');
+}
+
+function drawSide() {
+  if (!state) return;
+  const { ctx, width } = setup('side');
+  const left = width * .15;
+  const middle = width * .53;
+  const end = width * .91;
+  const y = 84;
+  line(ctx, [left, y], [middle, y], colors.first, 9);
+  line(ctx, [middle, y], [end, y], colors.second, 9);
+  for (const [x, name, axis] of [[left, 'Joint1', 'Z₀'], [middle, 'Joint2', 'Z₁']]) {
+    ctx.fillStyle = colors.ink;
+    ctx.fillRect(x - 11, y - 10, 22, 20);
+    arrow(ctx, [x, y - 11], [x, 22], colors.z);
+    label(ctx, [x, 14], axis + ' ↑', colors.z);
+    label(ctx, [x, 114], name);
+  }
+  circle(ctx, [end, y], 5, colors.tcp);
+  label(ctx, [end, 114], 'TCP', colors.tcp);
+  label(ctx, [(left + middle) / 2, y - 11], 'Link1', '#84431a');
+  label(ctx, [(middle + end) / 2, y - 11], 'Link2', '#315970');
+}
+
+for (const id of controls) byId(id).addEventListener('input', update);
+for (const button of presets) button.addEventListener('click', () => {
+  const [q1, q2] = button.dataset.example.split(',');
+  byId('q1').value = q1;
+  byId('q2').value = q2;
+  if (button.dataset.example === '90,-90') {
+    byId('l1').value = 1;
+    byId('l2').value = 1;
+  }
+  update();
+});
+byId('frames').addEventListener('click', () => {
+  showFrames = !showFrames;
+  byId('frames').setAttribute('aria-pressed', showFrames);
+  drawArm();
+});
+byId('view-3d').addEventListener('click', () => setView('3d'));
+byId('view-top').addEventListener('click', () => setView('top'));
+const scene = byId('top');
+scene.addEventListener('pointerdown', event => {
+  if (view !== '3d' || !event.isPrimary || event.button !== 0) return;
+  drag = { x: event.clientX, y: event.clientY };
+  scene.setPointerCapture(event.pointerId);
+});
+scene.addEventListener('pointermove', event => {
+  if (!drag || !event.isPrimary) return;
+  camera.azimuth += (event.clientX - drag.x) * .009;
+  camera.elevation = Math.max(.12, Math.min(1.49, camera.elevation + (event.clientY - drag.y) * .009));
+  drag = { x: event.clientX, y: event.clientY };
+  drawArm();
+});
+scene.addEventListener('lostpointercapture', () => { drag = null; });
+scene.addEventListener('wheel', event => {
+  if (view !== '3d') return;
+  event.preventDefault();
+  const sensitivity = event.deltaMode === 1 ? .028 : .001;
+  camera.zoom = Math.max(.50, Math.min(2.5, camera.zoom * Math.exp(-event.deltaY * sensitivity)));
+  drawArm();
+}, { passive: false });
+scene.addEventListener('dblclick', () => {
+  Object.assign(camera, initialCamera);
+  drawArm();
+});
+const observer = new ResizeObserver(() => { drawArm(); drawSide(); });
+observer.observe(byId('top'));
+observer.observe(byId('side'));
+update();
+</script>
+</body>
+</html>
